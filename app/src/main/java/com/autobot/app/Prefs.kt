@@ -29,6 +29,10 @@ class Prefs(ctx: Context) {
         get() = sp.getString("calib", "") ?: ""
         set(v) { sp.edit().putString("calib", v).apply() }
 
+    var calibratedSend: String
+        get() = sp.getString("calibratedSend", "") ?: ""
+        set(v) { sp.edit().putString("calibratedSend", v).apply() }
+
     fun commentPool(): List<String> {
         val custom = customComments.lines().map { it.trim() }.filter { it.isNotEmpty() }
         return if (custom.isNotEmpty()) custom else Comments.DEFAULT

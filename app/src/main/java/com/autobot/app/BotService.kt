@@ -49,13 +49,6 @@ class BotService : AccessibilityService() {
         private val SAVE = Btn.SAVE
         private val SHARE = Btn.SHARE
 
-        private val INPUT_BAR = Pair(0.5000, 0.9310)
-        private val SEND_NO_KB = Pair(0.8815, 0.9325)
-        private val SEND_KB = Pair(0.9028, 0.6188)
-        private val CLOSE = Pair(0.9398, 0.3458)
-
-        private val REPOST_FALLBACK = Pair(0.101, 0.766)
-
         private const val CHANNEL_ID = "autobot_run"
         private const val NOTIF_ID = 1
     }
@@ -75,6 +68,7 @@ class BotService : AccessibilityService() {
     private var lockedPkg = ""
     private val locator by lazy { Locator(this) }
     private var calibrator: Calibrator? = null
+    private var calibrationStart: Runnable? = null
     private var lastWin: Rect? = null
 
     // ===== Жизненный цикл =====
@@ -92,12 +86,20 @@ class BotService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         stopBot()
+        calibrationStart?.let(ui::removeCallbacks)
+        calibrationStart = null
+        calibrator?.cancel()
+        calibrator = null
         removeOverlay()
         instance = null
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        calibrationStart?.let(ui::removeCallbacks)
+        calibrationStart = null
+        calibrator?.cancel()
+        calibrator = null
         scope.cancel()
         leaveBackgroundMode()
         instance = null
@@ -138,15 +140,22 @@ class BotService : AccessibilityService() {
     // ===== Калибровка =====
 
     fun startCalibration() {
+        if (calibrationStart != null || calibrator != null) {
+            toast("Калибровка уже выполняется")
+            return
+        }
         stopBot()
         toast("Откройте ленту — калибровка начнётся через 5 секунд")
-        ui.postDelayed({
+        val start = Runnable {
+            calibrationStart = null
             updateSize()
             windowRect()
             val c = Calibrator(this, { windowRect() }, { calibrator = null })
             calibrator = c
             c.start()
-        }, 5000)
+        }
+        calibrationStart = start
+        ui.postDelayed(start, 5000)
     }
 
     // ===== Фоновый режим: wake lock + foreground-уведомление =====
@@ -363,7 +372,7 @@ class BotService : AccessibilityService() {
         if (root != null) {
             val r = Rect()
             root.getBoundsInScreen(r)
-            if (r.width() > W / 2 && r.height() > H / 2) {
+            if (r.width() >= W * 0.2 && r.height() >= H * 0.2) {
                 lastWin = Rect(r)
                 return r
             }
@@ -442,7 +451,6 @@ class BotService : AccessibilityService() {
     }
 
     private fun txt(n: AccessibilityNodeInfo) = n.text?.toString() ?: ""
-    private fun dsc(n: AccessibilityNodeInfo) = n.contentDescription?.toString() ?: ""
 
     private fun bounds(n: AccessibilityNodeInfo): Rect {
         val r = Rect()
@@ -490,10 +498,11 @@ class BotService : AccessibilityService() {
         if (list.any { txt(it) == "Ответить" }) return true
         if (list.any { txt(it).contains("Посмотреть ответы") }) return true
         val re = Regex("\\d+\\s*комментари")
+        val win = windowRect()
         for (n in list) {
             if (re.containsMatchIn(txt(n))) {
                 val cy = bounds(n).centerY()
-                if (cy > H * 0.25 && cy < H * 0.45) return true
+                if (cy > win.top + win.height() * 0.25 && cy < win.top + win.height() * 0.65) return true
             }
         }
         return false
@@ -501,8 +510,9 @@ class BotService : AccessibilityService() {
 
     private suspend fun closeCommentPanelIfOpen() {
         if (!isCommentPanelOpen()) return
-        val closePt = locator.findClose(nodes(), windowRect())
-        if (closePt != null) click(closePt.x, closePt.y, 600) else tap(CLOSE, 600)
+        val win = windowRect()
+        val closePt = locator.findClose(nodes(), win) ?: locator.fallbackClose(win)
+        click(closePt.x, closePt.y, 600)
         delay(400)
         if (isCommentPanelOpen()) goBack(600)
     }
@@ -522,17 +532,6 @@ class BotService : AccessibilityService() {
     }
 
     private suspend fun follow(): Boolean {
-        for (n in nodes()) {
-            if (!n.isClickable) continue
-            val t = (txt(n) + " " + dsc(n)).lowercase()
-            if (!t.contains("подписаться")) continue
-            val b = bounds(n)
-            if (b.width() < 10 || b.height() < 10) continue
-            if (b.centerX() <= W * 0.70 || b.centerY() <= H * 0.40 || b.centerY() >= H * 0.70) continue
-            click(b.centerX().toFloat(), b.centerY().toFloat(), 700)
-            ensureNotProfile()
-            return true
-        }
         tap(PLUS, 800)
         if (ensureNotProfile()) return false
         return true
@@ -541,25 +540,16 @@ class BotService : AccessibilityService() {
     private suspend fun repostOnly() {
         tap(SHARE, 1000)
 
-        val btn = waitNode(3000) { n ->
-            val t = txt(n)
-            val d = dsc(n)
-            t.contains("Репост") || d.contains("Репост") ||
-                t.equals("Repost", true) || d.equals("Repost", true)
+        var repostPt: Pt? = null
+        val win = windowRect()
+        for (t in 0 until 15) {
+            repostPt = locator.findLabeled(nodes(), listOf("репост", "repost"), win)
+            if (repostPt != null) break
+            delay(200)
         }
 
-        if (btn != null) {
-            val b = bounds(btn)
-            if (b.width() > 5 && b.height() > 5 && b.centerX() > 0 && b.centerY() > 0 &&
-                b.centerX() < W && b.centerY() < H
-            ) {
-                click(b.centerX().toFloat(), b.centerY().toFloat(), 1000)
-            } else {
-                tap(REPOST_FALLBACK, 1000)
-            }
-        } else {
-            tap(REPOST_FALLBACK, 1000)
-        }
+        val point = repostPt ?: locator.fallbackRepost(windowRect())
+        click(point.x, point.y, 1000)
 
         delay(600)
         closeSharePanelIfOpen()
@@ -615,12 +605,13 @@ class BotService : AccessibilityService() {
         }
 
         // 2. Фокус на поле ввода (ищем поле на экране, иначе — запасная точка)
-        val inputPt = locator.inputCenter(nodes())
-        if (inputPt != null) click(inputPt.x, inputPt.y, 800) else tap(INPUT_BAR, 800)
+        val inputPt = locator.inputCenter(nodes(), windowRect()) ?: locator.fallbackInput(windowRect())
+        click(inputPt.x, inputPt.y, 800)
 
         var field = waitNode(2000) { it.className?.toString() == "android.widget.EditText" }
         if (field == null) {
-            tap(INPUT_BAR, 700)
+            val fallback = locator.fallbackInput(windowRect())
+            click(fallback.x, fallback.y, 700)
             field = waitNode(1500) { it.className?.toString() == "android.widget.EditText" }
         }
         if (field == null) {
@@ -633,21 +624,20 @@ class BotService : AccessibilityService() {
         enterCommentText(field, text)
         delay(500)
 
-        // 4. Клавиатура открыта?
+        // 4. Отправка: сначала координата калибровки, затем подпись/позиция рядом с полем.
         field.refresh()
         val fb = bounds(field)
-        val kbOpen = fb.top < H * 0.75
-
-        val sendPt = locator.findSend(nodes(), fb, windowRect())
-        if (sendPt != null) click(sendPt.x, sendPt.y, 900)
-        else if (kbOpen) tap(SEND_KB, 900)
-        else tap(SEND_NO_KB, 900)
+        val win = windowRect()
+        val sendPt = locator.calibratedSend(win) ?: locator.findSend(nodes(), fb, win)
+            ?: locator.fallbackSend(fb, win)
+        click(sendPt.x, sendPt.y, 900)
 
         // 5. Закрываем шторку
         delay(300)
         if (isCommentPanelOpen()) {
-            val closePt = locator.findClose(nodes(), windowRect())
-            if (closePt != null) click(closePt.x, closePt.y, 700) else tap(CLOSE, 700)
+            val closeWin = windowRect()
+            val closePt = locator.findClose(nodes(), closeWin) ?: locator.fallbackClose(closeWin)
+            click(closePt.x, closePt.y, 700)
             delay(400)
         }
         if (isCommentPanelOpen()) goBack(600)

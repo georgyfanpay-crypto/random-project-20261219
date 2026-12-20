@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">AutoBot</string>
+    <string name="brand_signature">\@qnummus совместно с \@missed</string>
     <string name="service_desc">Нужна для автоматических нажатий и свайпов в ленте и чтения текста на экране.</string>
 </resources>

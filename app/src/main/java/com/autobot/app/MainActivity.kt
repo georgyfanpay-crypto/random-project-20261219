@@ -82,6 +82,7 @@ class MainActivity : Activity() {
 
         findViewById<Button>(R.id.btnCalibReset).setOnClickListener {
             prefs.calib = ""
+            prefs.calibratedSend = ""
             Toast.makeText(this, "Калибровка сброшена", Toast.LENGTH_SHORT).show()
         }
 
