@@ -55,6 +55,35 @@ class Locator(private val ctx: Context) {
         return toPx(win, x, y)
     }
 
+    /** Видимая кнопка плюса подписки. Резервная точка не считается найденным крестиком:
+     *  это позволяет не нажимать в пустоту и не подписываться без явного плюса.
+     */
+    fun findSubscriptionCross(nodes: List<AccessibilityNodeInfo>, win: Rect): Pt? {
+        var best: Pt? = null
+        var bestScore = Float.NEGATIVE_INFINITY
+        for (n in nodes) {
+            val r = usableRect(n, win) ?: continue
+            if (r.width() > win.width() * 0.20 || r.height() > win.height() * 0.20) continue
+            val l = label(n)
+            if (l.contains("отписаться") || l.contains("отмена подпис")) continue
+            val exactPlus = l.trim() == "+"
+            val subscriptionLabel = l.contains("подписаться") ||
+                l.contains("подпис") ||
+                l.contains("follow")
+            if (!exactPlus && !subscriptionLabel) continue
+
+            val score = (if (subscriptionLabel) 1000f else 0f) +
+                (if (n.isClickable) 500f else 0f) -
+                abs(r.centerX() - win.left - win.width() * 0.92f) / win.width().coerceAtLeast(1) * 100f -
+                abs(r.centerY() - win.top - win.height() * 0.54f) / win.height().coerceAtLeast(1) * 50f
+            if (score > bestScore) {
+                bestScore = score
+                best = Pt(r.exactCenterX(), r.exactCenterY())
+            }
+        }
+        return best
+    }
+
     private fun rect(n: AccessibilityNodeInfo): Rect {
         val r = Rect()
         n.getBoundsInScreen(r)

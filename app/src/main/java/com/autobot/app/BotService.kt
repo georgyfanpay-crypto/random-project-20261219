@@ -495,8 +495,13 @@ class BotService : AccessibilityService() {
 
     private fun isCommentPanelOpen(): Boolean {
         val list = nodes()
+        if (list.any { it.className?.toString() == "android.widget.EditText" }) return true
         if (list.any { txt(it) == "Ответить" }) return true
         if (list.any { txt(it).contains("Посмотреть ответы") }) return true
+        if (list.any {
+                val t = txt(it).lowercase()
+                t.contains("отправить") || t.contains("опубликовать") || t.contains("комментировать")
+            }) return true
         val re = Regex("\\d+\\s*комментари")
         val win = windowRect()
         for (n in list) {
@@ -510,11 +515,26 @@ class BotService : AccessibilityService() {
 
     private suspend fun closeCommentPanelIfOpen() {
         if (!isCommentPanelOpen()) return
-        val win = windowRect()
-        val closePt = locator.findClose(nodes(), win) ?: locator.fallbackClose(win)
-        click(closePt.x, closePt.y, 600)
-        delay(400)
-        if (isCommentPanelOpen()) goBack(600)
+        for (attempt in 0 until 3) {
+            if (!isCommentPanelOpen()) return
+            val win = windowRect()
+
+            val closePt = locator.findClose(nodes(), win) ?: locator.fallbackClose(win)
+            click(closePt.x, closePt.y, 500)
+            delay(350)
+
+            if (!isCommentPanelOpen()) return
+
+            goBack(600)
+            if (!isCommentPanelOpen()) return
+
+            // На планшете стандартный крестик иногда не закрывает панель.
+            // Дважды нажимаем вне шторки в верхней левой области окна.
+            val outsideX = win.left + win.width() * 0.08f
+            val outsideY = win.top + win.height() * 0.12f
+            click(outsideX, outsideY, 180)
+            click(outsideX, outsideY, 450)
+        }
     }
 
     private suspend fun closeSharePanelIfOpen() {
@@ -532,7 +552,11 @@ class BotService : AccessibilityService() {
     }
 
     private suspend fun follow(): Boolean {
-        tap(PLUS, 800)
+        val win = windowRect()
+        val cross = locator.findSubscriptionCross(nodes(), win)
+        if (cross == null) return false
+
+        click(cross.x, cross.y, 800)
         if (ensureNotProfile()) return false
         return true
     }
@@ -634,13 +658,7 @@ class BotService : AccessibilityService() {
 
         // 5. Закрываем шторку
         delay(300)
-        if (isCommentPanelOpen()) {
-            val closeWin = windowRect()
-            val closePt = locator.findClose(nodes(), closeWin) ?: locator.fallbackClose(closeWin)
-            click(closePt.x, closePt.y, 700)
-            delay(400)
-        }
-        if (isCommentPanelOpen()) goBack(600)
+        closeCommentPanelIfOpen()
 
         toast("Отправлено: $text")
         return true
